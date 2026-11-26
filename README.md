@@ -12,7 +12,7 @@ The paper has not yet been accepted for publication, and the full code is not ye
 
 ## 🌏 Overview
 
-![Overview of simulation and real-world flight experiments](assets/overview.png)
+![Overview of simulation and real-world flight experiments](assets/overview.jpg)
 
 🎬 Watch the paper introduction video on 🌐 [my homepage](https://mioulo.github.io/) or 📺 [Bilibili](https://www.bilibili.com/video/BV1LRnA6REhe/).
 
