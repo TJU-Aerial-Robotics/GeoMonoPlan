@@ -189,7 +189,7 @@ Keep the simulation running. In a new terminal, from the repository root:
 conda activate geomonoplan
 source /opt/ros/noetic/setup.bash
 source Controller/devel/setup.bash
-python scripts/run_planner.py --backend pt
+python scripts/run_planner.py --backend pt --image-stamp-source receipt
 ```
 
 Set `ros.verbose: true` in `config/inference.yaml` to view processing latency.
@@ -231,7 +231,7 @@ engines/
 └── planner.engine
 ```
 
-Build on the deployment machine and keep both engines from the same export together. Re-export engines after updating the encoder: previously exported engines retain the old feature scaling.
+Build on the deployment machine and keep both engines from the same export together. Re-export both engines after replacing the checkpoint.
 
 ### 7. Run Engine Inference
 
@@ -241,7 +241,7 @@ With the simulation running, start the engine backend from the repository root:
 conda activate geomonoplan
 source /opt/ros/noetic/setup.bash
 source Controller/devel/setup.bash
-python scripts/run_planner.py --backend engine
+python scripts/run_planner.py --backend engine --image-stamp-source receipt
 ```
 
 The engine backend uses the same ROS interfaces as PT inference. For a real

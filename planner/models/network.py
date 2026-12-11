@@ -137,7 +137,7 @@ class GeoMonoPlan(nn.Module):
             config["local_window"], tuple(config["global_size"]),
         )
         self.plan_header = CustomTransformerDecoder(CustomTransformerDecoderLayer(hidden, 4, 2 * hidden), config["decoder_layers"])
-        self.traj_header = nn.Sequential(nn.Linear(hidden, 10))
+        self.traj_header = nn.Sequential(nn.Linear(hidden, 11))
         self.transform = PlanningTransform(config)
 
     def encode_frame(self, image):
@@ -158,12 +158,12 @@ class GeoMonoPlan(nn.Module):
         queries = self.state_backbone(obs)
         queries, memory, _ = self.planning_adapter(detail_map, queries)
         output = self.traj_header(self.plan_header(queries, memory)).permute(0, 2, 1)
-        output = output.reshape(batch, 10, self.config["vertical_num"], self.config["horizon_num"])
+        output = output.reshape(batch, 11, self.config["vertical_num"], self.config["horizon_num"])
         # Keep all four slice axes, including full spatial slices, exactly as
         # the original exporter. Shorthand indexing changes ScatterND's ONNX
         # index construction even though eager PyTorch returns the same values.
         output[:, 0:9, :, :] = output[:, 0:9, :, :].tanh()
-        return self.transform.decode(output[:, 0:9, :, :]), output[:, 9, :, :]
+        return self.transform.decode(output[:, 0:9, :, :]), output[:, 9, :, :], output[:, 10, :, :]
 
     def forward(self, images, obs, pose):
         batch, frames, channels, height, width = images.shape
@@ -174,17 +174,8 @@ class GeoMonoPlan(nn.Module):
 
 def load_model(path, device="cpu"):
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if checkpoint.get("format_version") != 1:
-        raise ValueError("Expected a GeoMonoPlan release checkpoint (format_version=1)")
+    if checkpoint.get("format_version") != 2:
+        raise ValueError("Expected a GeoMonoPlan 116 release checkpoint (format_version=2)")
     model = GeoMonoPlan(checkpoint["model_config"])
-    # Map legacy checkpoint keys to the current encoder names.
-    state_dict = checkpoint["state_dict"].copy()
-    prefix = "rgb_backbone."
-    state_dict.pop(prefix + "depth_normalization_m", None)
-    for old, new in (("depth_head.", "geometric_head."),
-                     ("depth_features.", "geometric_features.")):
-        for key in list(state_dict):
-            if key.startswith(prefix + old):
-                state_dict[prefix + new + key[len(prefix + old):]] = state_dict.pop(key)
-    model.load_state_dict(state_dict, strict=True)
+    model.load_state_dict(checkpoint["state_dict"], strict=True)
     return model.to(device).eval()

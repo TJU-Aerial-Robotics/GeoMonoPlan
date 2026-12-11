@@ -183,19 +183,13 @@ class ImageEncoder(nn.Module):
             mode="bilinear", align_corners=False,
         )
         outputs = []
-        # Frozen weights naturally avoid building a graph before the first
-        # trainable adapter. Later frozen layers must propagate adapter gradients.
         for layer in self.backbone:
             current = self._run_layer(layer, current, outputs)
         for layer in self.neck:
             current = self._run_layer(layer, current, outputs)
 
         # Preserve the head's forward transform and gradient flow to adapters.
-        latent_geometry = self.geometric_head([outputs[index] for index in self.feature_indices])
-        if isinstance(latent_geometry, dict):
-            # Match the Ultralytics eval path when the head is in train mode.
-            latent_geometry = latent_geometry["depth"].pow(self.geometric_head.cal_a) * self.geometric_head.cal_b.exp()
-        return latent_geometry
+        return self.geometric_head([outputs[index] for index in self.feature_indices])
 
 
     def forward(self, images):

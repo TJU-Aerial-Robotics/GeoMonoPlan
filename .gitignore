@@ -12,3 +12,8 @@ prediction.npz
 /Controller/logs/
 /Controller/.catkin_tools/
 /Simulator/
+*.pt
+*.pth
+*.ckpt
+*.engine
+*.onnx

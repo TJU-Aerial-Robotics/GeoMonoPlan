@@ -6,9 +6,18 @@ from planner.settings import resolve_path
 from planner.processing.scaling import PlanningSpeed
 from .feature_cache import RGBFeatureCache
 
-
-# Physical normalization embedded in the released YOPO_100/epoch140 model.
-ENGINE_SCALES = {"velocity": 6.0, "acceleration": 6.0, "trajectory_duration": 10.0 / 6.0}
+# Reference scales and online costs carried by the supported split engines.
+# The exporter verifies these against the checkpoint before building.
+ENGINE_CONFIG = {
+    "velocity": 6.0,
+    "acceleration": 6.0,
+    "trajectory_duration": 10.0 / 6.0,
+    "radio_range": 5.0,
+    "candidate_topk": 8,
+    "smoothness_weight": 10.0,
+    "acceleration_weight": 0.0,
+    "goal_weight": 0.15,
+}
 
 
 class Policy:
@@ -25,7 +34,7 @@ class Policy:
             from .trt_runner import Engine
             directory = resolve_path(settings["engine_dir"])
             self.encoder = Engine(directory / "encoder.engine", ("rgb",), ("features",), self.device)
-            self.planner = Engine(directory / "planner.engine", ("features", "obs", "pose"), ("endstate", "score"), self.device)
+            self.planner = Engine(directory / "planner.engine", ("features", "obs", "pose"), ("endstate", "score", "safety_score"), self.device)
             rgb_shape = tuple(self.encoder.engine.get_tensor_shape("rgb"))
             features_shape = tuple(self.encoder.engine.get_tensor_shape("features"))
             score_shape = tuple(self.planner.engine.get_tensor_shape("score"))
@@ -36,13 +45,15 @@ class Policy:
                 raise ValueError("Expected fixed batch-one RGB encoder and candidate-grid planner")
             expected_shapes = {
                 "features": (1, 2, *features_shape[1:]), "obs": (1, 9), "pose": (1, 7),
-                "endstate": (1, 9, *score_shape[1:]),
+                "endstate": (1, 9, *score_shape[1:]), "safety_score": score_shape,
             }
             for name, expected_shape in expected_shapes.items():
                 if tuple(self.planner.engine.get_tensor_shape(name)) != expected_shape:
                     raise ValueError("Incompatible planner binding: {}".format(name))
-            self.config = dict(ENGINE_SCALES, image_height=rgb_shape[2], image_width=rgb_shape[3],
-                               vertical_num=score_shape[1], horizon_num=score_shape[2])
+            self.config = dict(
+                ENGINE_CONFIG, image_height=rgb_shape[2], image_width=rgb_shape[3],
+                vertical_num=score_shape[1], horizon_num=score_shape[2],
+            )
             self.encode = lambda rgb: self.encoder.run(rgb=rgb)[0]
             self.plan = lambda features, obs, pose: self.planner.run(features=features, obs=obs, pose=pose)
         else:
@@ -74,8 +85,9 @@ class Policy:
         with self.lock:
             features = self.feature_cache.encode_sequence(rgb, frame_ids)
             model_obs = self.speed.model_observation(obs)
-            endstate, score = self.plan(features, model_obs, pose)
+            endstate, score, safety_score = self.plan(features, model_obs, pose)
             endstate = self.speed.physical_endstate(endstate)
+            outputs = endstate, score, safety_score
             if return_tensors:
-                return endstate, score
-            return endstate.float().cpu().numpy(), score.float().cpu().numpy()
+                return outputs
+            return tuple(value.float().cpu().numpy() for value in outputs)

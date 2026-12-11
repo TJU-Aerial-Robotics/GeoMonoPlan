@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--weights", help="Override the release PT checkpoint")
     parser.add_argument("--engine-dir", help="Override the directory containing both engines")
     parser.add_argument("--device", help="Torch device, e.g. cuda:0 or cpu (PT only)")
+    parser.add_argument("--image-stamp-source", choices=("header", "receipt"), help="ROS image time source")
     parser.add_argument("--input", type=Path, help="Offline NPZ with rgb, obs and pose; otherwise run ROS")
     parser.add_argument("--output", type=Path, default=Path("prediction.npz"), help="Offline result path")
     args, remaining = parser.parse_known_args()
@@ -27,18 +28,20 @@ def main():
         value = getattr(args, key)
         if value is not None:
             settings[key] = value
+    if args.image_stamp_source is not None:
+        settings["ros"]["image_stamp_source"] = args.image_stamp_source
     if args.input is not None:
         import numpy as np
         from planner.processing.inputs import load_inputs
         policy = Policy(settings, args.backend)
         print("Planning desired speed: {:.2f} m/s".format(policy.config["velocity"]))
-        endstate, score = policy(*load_inputs(args.input))
-        if not np.isfinite(endstate).all() or not np.isfinite(score).all():
+        endstate, score, safety_score = policy(*load_inputs(args.input))
+        if not all(np.isfinite(value).all() for value in (endstate, score, safety_score)):
             raise RuntimeError("Inference returned nonfinite outputs")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with args.output.open("wb") as output:
-            np.savez_compressed(output, endstate=endstate, score=score)
-        print("Saved {} (candidate {})".format(args.output, int(score.argmax())))
+            np.savez_compressed(output, endstate=endstate, score=score, safety_score=safety_score)
+        print("Saved {} ({} candidates)".format(args.output, score.size))
     else:
         from planner.ros.node import PlannerNode
         PlannerNode(settings, args.backend).run()

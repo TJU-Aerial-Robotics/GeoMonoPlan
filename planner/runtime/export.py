@@ -6,11 +6,14 @@ import math
 from pathlib import Path
 import tempfile
 import time
+
+import numpy as np
 import torch
 from torch import nn
 
 from planner.models.network import load_model
-from planner.runtime.policy import ENGINE_SCALES, Policy
+from planner.runtime.policy import ENGINE_CONFIG, Policy
+from planner.runtime.trajectory_score import ClosedFormTrajectoryScore
 
 
 class Encoder(nn.Module):
@@ -33,8 +36,8 @@ class Planner(nn.Module):
     def forward(self, features, obs, pose):
         if self.fp16:
             features, obs, pose = features.half(), obs.half(), pose.half()
-        endstate, score = self.policy.plan_from_features(features, obs, pose)
-        return (endstate.float(), score.float()) if self.fp16 else (endstate, score)
+        outputs = self.policy.plan_from_features(features, obs, pose)
+        return tuple(value.float() for value in outputs) if self.fp16 else outputs
 
 
 @contextmanager
@@ -68,7 +71,7 @@ def export_onnx(model, directory, inputs, opset, fp16=False):
         features = torch.stack((frame_features, frame_features), dim=1)
     for name, wrapper, arguments, input_names, output_names in (
         ("encoder", Encoder(model, fp16), (rgb[:, 0].contiguous(),), ["rgb"], ["features"]),
-        ("planner", Planner(model, fp16), (features, obs, pose), ["features", "obs", "pose"], ["endstate", "score"]),
+        ("planner", Planner(model, fp16), (features, obs, pose), ["features", "obs", "pose"], ["endstate", "score", "safety_score"]),
     ):
         path = directory / (name + ("_fp16.onnx" if fp16 else ".onnx"))
         print("Exporting {}".format(path), flush=True)
@@ -113,9 +116,18 @@ def make_inputs(config, device):
     return rgb, obs, pose
 
 
-def compare_outputs(expected, observed, atol, rtol, require_candidate_match=False):
+def _selected_candidate(outputs, obs, scorer):
+    endstate, logits, safety = (value.detach().float().cpu().numpy() for value in outputs)
+    # Verify the same selection rule as the ROS node in an identity world frame.
+    candidates = endstate[0].reshape(3, 3, -1).transpose(2, 1, 0)
+    velocity, acceleration, goal = obs[0].detach().float().cpu().numpy().reshape(3, 3)
+    _, index = scorer.select(safety[0], logits[0], candidates, np.zeros(3), velocity, acceleration, goal)
+    return index
+
+
+def compare_outputs(expected, observed, obs, scorer, atol, rtol, require_candidate_match=False):
     result = {}
-    for name, reference, actual in zip(("endstate", "score"), expected, observed):
+    for name, reference, actual in zip(("endstate", "score", "safety_score"), expected, observed):
         if not torch.isfinite(reference).all() or not torch.isfinite(actual).all():
             raise RuntimeError("Nonfinite {} during verification".format(name))
         difference = (reference - actual).abs()
@@ -123,19 +135,13 @@ def compare_outputs(expected, observed, atol, rtol, require_candidate_match=Fals
         result[name + "_mean_abs_error"] = difference.mean().item()
         if not torch.allclose(reference, actual, atol=atol, rtol=rtol):
             raise RuntimeError("{} verification failed: max absolute error {}".format(name, difference.max().item()))
-    reference_action, actual_action = int(expected[1].argmax()), int(observed[1].argmax())
+    reference_action = _selected_candidate(expected, obs, scorer)
+    actual_action = _selected_candidate(observed, obs, scorer)
     result["pt_candidate"] = reference_action
     result["candidate"] = actual_action
     result["candidate_match"] = reference_action == actual_action
     if reference_action != actual_action and require_candidate_match:
-        top_scores = torch.topk(expected[1].flatten(), 2).values
-        raise RuntimeError(
-            "PT and engine select different candidates: {} vs {}; "
-            "PT score margin={}, score max absolute error={}".format(
-                reference_action, actual_action, (top_scores[0] - top_scores[1]).item(),
-                result["score_max_abs_error"],
-            )
-        )
+        raise RuntimeError(f"PT and engine selected different candidates: {reference_action} vs {actual_action}")
     return result
 
 
@@ -153,6 +159,7 @@ def benchmark_split(model, policy, iterations, atol, rtol, require_candidate_mat
     pairs = [torch.stack((frames[i], frames[(i + 1) % 3]), dim=0)[None] for i in range(3)]
     obs = torch.randn(obs.shape, generator=generator, device=device) * 0.2
     samples = []
+    scorer = ClosedFormTrajectoryScore(model.config)
     for i in range(6):
         current_pose = pose.clone()
         current_pose[:, 4] = 0.1 * (i + 1)
@@ -160,7 +167,7 @@ def benchmark_split(model, policy, iterations, atol, rtol, require_candidate_mat
         expected = model(pairs[i % 3], obs, current_pose)
         actual = policy(pairs[i % 3], obs, current_pose, frame_ids=(i, i + 1), return_tensors=True)
         torch.cuda.synchronize(device)
-        samples.append(compare_outputs(expected, actual, atol, rtol, require_candidate_match))
+        samples.append(compare_outputs(expected, actual, obs, scorer, atol, rtol, require_candidate_match))
     policy.clear()
     for i in range(10):
         model(pairs[i % 3], obs, pose)
@@ -186,6 +193,7 @@ def benchmark_split(model, policy, iterations, atol, rtol, require_candidate_mat
         "require_candidate_match": require_candidate_match,
         "endstate_max_abs_error": max(value["endstate_max_abs_error"] for value in samples),
         "score_max_abs_error": max(value["score_max_abs_error"] for value in samples),
+        "safety_score_max_abs_error": max(value["safety_score_max_abs_error"] for value in samples),
         "torch_full_two_frame_ms": 1000 * (t1 - t0) / iterations,
         "cached_pipeline_ms": 1000 * (t3 - t2) / iterations,
         "fresh_encodings": fresh_frames, "planning_calls": iterations,
@@ -203,9 +211,9 @@ def convert(settings, args):
         raise ValueError("Use ONNX opset 16 or newer for the planning model")
     model = load_model(weights, device)
     if not args.onnx_only:
-        for name, value in ENGINE_SCALES.items():
-            if not math.isclose(float(model.config[name]), value, rel_tol=1e-6):
-                raise ValueError("Engine runtime expects released model normalization: {}={}".format(name, value))
+        for name, value in ENGINE_CONFIG.items():
+            if not math.isclose(float(model.config[name]), value, rel_tol=1e-6, abs_tol=1e-9):
+                raise ValueError(f"Checkpoint {name} does not match the TensorRT runtime setting {value}")
     inputs = make_inputs(model.config, device)
     destination.mkdir(parents=True, exist_ok=True)
     # Verify in a temporary directory before replacing any successful build.
@@ -232,7 +240,8 @@ def convert(settings, args):
             verify_inputs = tuple(torch.as_tensor(value, device=device) for value in load_inputs(args.verify_input))
             with torch.inference_mode():
                 verification["provided_input"] = compare_outputs(
-                    model(*verify_inputs), policy(*verify_inputs, return_tensors=True), args.atol, args.rtol,
+                    model(*verify_inputs), policy(*verify_inputs, return_tensors=True), verify_inputs[1],
+                    ClosedFormTrajectoryScore(model.config), args.atol, args.rtol,
                     args.require_candidate_match,
                 )
         for name in ("encoder.engine", "planner.engine"):

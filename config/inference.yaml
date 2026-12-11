@@ -9,6 +9,10 @@ velocity: 6.0
 
 ros:
   image_topic: /rgb/image
+  # Use receipt for simulators that stamp images on their own clock.
+  image_stamp_source: header
+  max_image_age_s: 0.3
+  odom_sync_tolerance_s: 0.1
   odom_topic: /sim/odom
   goal_topic: /move_base_simple/goal
   enable_topic: /yopo_net/flight_enable
