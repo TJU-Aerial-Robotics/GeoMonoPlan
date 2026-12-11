@@ -12,7 +12,7 @@ The paper has not yet been accepted for publication, and the full code is not ye
 
 ## 🌏 Overview
 
-![Overview of simulation and real-world flight experiments](assets/overview.png)
+![Overview of simulation and real-world flight experiments](assets/overview.jpg)
 
 🎬 Watch the paper introduction video on 🌐 [my homepage](https://mioulo.github.io/) or 📺 [Bilibili](https://www.bilibili.com/video/BV1LRnA6REhe/).
 
@@ -31,6 +31,8 @@ The paper has not yet been accepted for publication, and the full code is not ye
 ## 🚁 Real-World Flights
 
 <p align="center"><img src="assets/real-world/1st.gif" alt="Real-world flight view 1" width="57.1428%"><img src="assets/real-world/3rd.gif" alt="Real-world flight view 2" width="42.8571%"></p>
+
+<p align="center"><img src="assets/real-world/geo5.gif" alt="Onboard view of real-world flight 1" width="33.33%"><img src="assets/real-world/geo1.gif" alt="Onboard view of real-world flight 2" width="33.33%"><img src="assets/real-world/geo2.gif" alt="Onboard view of real-world flight 3" width="33.33%"></p>
 
 ## 🧠 Method
 
