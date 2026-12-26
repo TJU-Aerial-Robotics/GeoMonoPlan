@@ -8,7 +8,9 @@
 
 ## 📌 Note!!!
 
-The paper has not yet been accepted for publication, and the full code is not yet open source. The publicly available code has minor differences from the implementation described in the paper.
+🎉 **GeoMonoPlan has been accepted by IEEE Robotics and Automation Letters (RA-L).**
+
+The full code, including the training code, is not yet open source. The publicly available code has minor differences from the implementation described in the paper.
 
 ## 🌏 Overview
 
