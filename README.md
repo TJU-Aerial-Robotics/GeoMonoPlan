@@ -12,7 +12,7 @@
 
 ## 📌 Note!!!
 
-The paper has not yet been accepted for publication, and the full code is not yet open source. The publicly available code has minor differences from the implementation described in the paper.
+We are currently preparing the full codebase for release. The publicly available code differs slightly from the implementation described in the paper.
 
 ## 🌏 Overview
 
