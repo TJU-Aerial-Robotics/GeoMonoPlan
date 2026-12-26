@@ -6,6 +6,10 @@
   <a href="https://mioulo.github.io/"><img src="assets/homepage.svg" alt="Personal homepage" height="28"></a>
 </p>
 
+## 🎉 News
+
+- **2026.12** — 🎉 **GeoMonoPlan** was accepted by *IEEE Robotics and Automation Letters (RA-L)*.
+
 ## 📌 Note!!!
 
 The paper has not yet been accepted for publication, and the full code is not yet open source. The publicly available code has minor differences from the implementation described in the paper.
